@@ -3,6 +3,39 @@
 #include "platform/Filesystem.hpp"
 
 #include <system_error>
+#include <algorithm>
+#include <cctype>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+namespace {
+
+bool isReparsePoint(const std::filesystem::path& path)
+{
+#ifdef _WIN32
+    const auto attributes = GetFileAttributesW(path.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES &&
+           (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+#else
+    (void)path;
+    return false;
+#endif
+}
+
+std::string comparable(const std::filesystem::path& path)
+{
+    std::string value = path.lexically_normal().generic_string();
+#ifdef _WIN32
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+#endif
+    return value;
+}
+
+}
 
 PathSafetyResult inspectPathSafety(const std::filesystem::path& path)
 {
@@ -35,6 +68,12 @@ PathSafetyResult inspectPathSafety(const std::filesystem::path& path)
         return result;
     }
 
+    if (isReparsePoint(path))
+    {
+        result.reason = "reparse points require explicit review";
+        return result;
+    }
+
     if (!result.exists)
     {
         result.reason = "path does not exist";
@@ -60,7 +99,7 @@ bool isPathInside(const std::filesystem::path& child, const std::filesystem::pat
     auto parentIt = parentCanonical.begin();
     for (; parentIt != parentCanonical.end(); ++parentIt, ++childIt)
     {
-        if (childIt == childCanonical.end() || *childIt != *parentIt)
+        if (childIt == childCanonical.end() || comparable(*childIt) != comparable(*parentIt))
             return false;
     }
     return true;

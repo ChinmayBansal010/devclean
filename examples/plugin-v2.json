@@ -1,0 +1,26 @@
+{
+  "plugin": {
+    "id": "example-build",
+    "displayName": "Example Build Cache",
+    "version": "1.0.0",
+    "author": "DevClean contributors",
+    "description": "A declarative build cache example.",
+    "supportedApiVersions": ["2"],
+    "supportedPlatforms": ["linux", "macos", "windows"],
+    "requiredCapabilities": ["cache-discovery", "metadata-inspection"],
+    "safetyClassification": "conservative"
+  },
+  "caches": [
+    {
+      "name": "example-build-cache",
+      "category": "build",
+      "description": "Example build output cache",
+      "aliases": ["example-build"],
+      "environmentVariables": ["EXAMPLE_BUILD_CACHE"],
+      "osSupport": ["linux", "macos", "windows"],
+      "linuxPath": "/absolute/path/to/linux/cache",
+      "windowsPath": "C:/absolute/path/to/windows/cache",
+      "macosPath": "/absolute/path/to/macos/cache"
+    }
+  ]
+}

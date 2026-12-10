@@ -86,7 +86,26 @@ ParsedArgs ArgumentParser::parse(int argc, char* argv[])
         else if (token == "--verbose") args.verbose = true;
         else if (token == "--dry-run") args.dryRun = true;
         else if (token == "--force") args.force = true;
+        else if (token == "--authorize-cleanup") args.authorizeCleanup = true;
+        else if (token == "--once") args.once = true;
         else if (token == "--safe") args.safe = true;
+        else if (token == "--details") args.details = true;
+        else if (token == "--full") args.fullScan = true;
+        else if (token == "--incremental") args.incremental = true;
+        else if (token == "--no-cache") args.noCache = true;
+        else if (token == "--hash" || inlineValue(token, "--hash", value))
+        {
+            if (!value.empty() || hasValue(i, argc, argv))
+                args.hashStrategy = StringUtils::lower(StringUtils::trim(value.empty() ? argv[++i] : value));
+        }
+        else if (token == "--threads" || inlineValue(token, "--threads", value))
+        {
+            if (!value.empty() || hasValue(i, argc, argv))
+            {
+                try { args.scanThreads = static_cast<std::size_t>(std::stoull(value.empty() ? argv[++i] : value)); }
+                catch (...) { args.scanThreads = 0; }
+            }
+        }
         else if (token == "--active-only") args.activeOnly = true;
         else if (token == "--min-size" || inlineValue(token, "--min-size", value))
         {
@@ -104,6 +123,18 @@ ParsedArgs ArgumentParser::parse(int argc, char* argv[])
         {
             if (!value.empty() || hasValue(i, argc, argv)) args.staleSeconds = parseDuration(value.empty() ? argv[++i] : value);
         }
+        else if (token == "--interval" || inlineValue(token, "--interval", value))
+        {
+            if (!value.empty() || hasValue(i, argc, argv)) args.watchIntervalSeconds = parseDuration(value.empty() ? argv[++i] : value);
+        }
+        else if (token == "--threshold" || inlineValue(token, "--threshold", value))
+        {
+            if (!value.empty() || hasValue(i, argc, argv)) args.storageThresholdBytes = parseSize(value.empty() ? argv[++i] : value);
+        }
+        else if (token == "--growth-threshold" || inlineValue(token, "--growth-threshold", value))
+        {
+            if (!value.empty() || hasValue(i, argc, argv)) args.growthThresholdBytes = parseSize(value.empty() ? argv[++i] : value);
+        }
         else if (token == "--help" || token == "-h") args.help = true;
         else if (token == "--version" || token == "-V") args.version = true;
         else if (token == "--category" || inlineValue(token, "--category", value))
@@ -118,7 +149,7 @@ ParsedArgs ArgumentParser::parse(int argc, char* argv[])
         {
             if (!value.empty() || hasValue(i, argc, argv)) args.sort = StringUtils::lower(StringUtils::trim(value.empty() ? argv[++i] : value));
         }
-        else if (token == "--report" || inlineValue(token, "--report", value))
+        else if (token == "--report" || token == "--format" || inlineValue(token, "--report", value) || inlineValue(token, "--format", value))
         {
             if (!value.empty() || hasValue(i, argc, argv)) args.reportFormat = StringUtils::lower(StringUtils::trim(value.empty() ? argv[++i] : value));
         }
@@ -129,5 +160,7 @@ ParsedArgs ArgumentParser::parse(int argc, char* argv[])
             else args.targets.emplace_back(StringUtils::lower(StringUtils::trim(token)));
         }
     }
+    if (args.command == "restore" && !args.targets.empty())
+        args.operationId = args.targets.front();
     return args;
 }

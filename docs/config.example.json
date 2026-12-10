@@ -1,5 +1,6 @@
 {
-  "schemaVersion": 3,
+  "schemaVersion": 4,
+  "activeProfile": "general",
   "disabledCaches": [
     "cargo"
   ],
@@ -8,6 +9,21 @@
   ],
   "defaultSort": "size",
   "defaultCategory": "python",
+  "profileOverrides": {},
+  "policy": {
+    "global": {
+      "includes": [],
+      "excludes": [],
+      "retentionSeconds": 0,
+      "minimumAgeSeconds": 0,
+      "maxCleanupBytes": 0,
+      "safetyLevel": "normal"
+    },
+    "categoryRetentionSeconds": {
+      "build": 604800
+    },
+    "tools": {}
+  },
   "customCaches": [
     {
       "name": "my-build-cache",

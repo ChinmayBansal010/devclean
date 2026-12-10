@@ -1,6 +1,6 @@
 # Build presets
 
-The repository provides `debug` and `release` CMake presets.
+The repository provides `debug`, `release`, and `release-vcpkg` CMake presets.
 
 ```bash
 cmake --preset debug
@@ -15,3 +15,13 @@ cmake --preset release
 cmake --build --preset release
 ctest --preset release
 ```
+
+For a dependency-managed release build:
+
+```bash
+cmake --preset release-vcpkg
+cmake --build --preset release-vcpkg
+ctest --preset release-vcpkg
+```
+
+The CI matrix additionally builds GCC, Clang, Apple Clang, and MSVC variants.

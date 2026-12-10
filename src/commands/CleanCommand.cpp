@@ -1,7 +1,10 @@
 #include "commands/CleanCommand.hpp"
 
 #include "cleaner/CleanEngine.hpp"
+#include "core/Application.hpp"
 #include "core/Config.hpp"
+#include "core/CleanupPlanner.hpp"
+#include "engine/CleanupManifest.hpp"
 #include "platform/Filesystem.hpp"
 #include "platform/ToolDetector.hpp"
 #include "scanner/ScannerEngine.hpp"
@@ -116,30 +119,6 @@ std::vector<ScanResult> applyFilters(const std::vector<ScanResult>& input, const
     return results;
 }
 
-std::vector<ScanResult> applyTarget(const std::vector<ScanResult>& candidates, uint64_t targetBytes)
-{
-    if (targetBytes == 0)
-        return candidates;
-
-    std::vector<ScanResult> ordered = candidates;
-    std::stable_sort(ordered.begin(), ordered.end(), [](const auto& lhs, const auto& rhs) {
-        return lhs.bytes < rhs.bytes;
-    });
-
-    std::vector<ScanResult> selected;
-    uint64_t planned = 0;
-    for (const auto& candidate : ordered)
-    {
-        if (candidate.bytes == 0 || candidate.bytes > targetBytes - planned)
-            continue;
-        selected.push_back(candidate);
-        planned += candidate.bytes;
-        if (planned >= targetBytes)
-            break;
-    }
-    return selected;
-}
-
 bool isInteractiveTerminal()
 {
 #ifdef _WIN32
@@ -209,11 +188,28 @@ int CleanCommand::execute(const ParsedArgs& args)
         return !result.found;
     }), candidates.end());
 
-    if (effectiveArgs.targetSizeBytes > 0)
-        candidates = applyTarget(candidates, effectiveArgs.targetSizeBytes);
+    {
+        const auto plan = buildCleanupPlan(candidates, effectiveArgs.targetSizeBytes, effectiveArgs.safe, config);
+        std::vector<ScanResult> planned;
+        planned.reserve(plan.items.size());
+        for (const auto& item : plan.items)
+        {
+            const auto match = std::find_if(candidates.begin(), candidates.end(), [&](const auto& candidate) {
+                return candidate.name == item.targetId && candidate.location == item.originalPath;
+            });
+            if (match != candidates.end())
+                planned.push_back(*match);
+        }
+        candidates = std::move(planned);
+    }
 
     if (candidates.empty())
     {
+        if (effectiveArgs.ciMode)
+        {
+            std::cout << R"({"command":"ci clean","ok":true,"exit_code":0,"candidate_count":0,"planned_bytes":0})" << '\n';
+            return 0;
+        }
         std::cout << "No cache directories were found to remove.\n";
         return 0;
     }
@@ -221,7 +217,11 @@ int CleanCommand::execute(const ParsedArgs& args)
     if (args.json)
     {
         nlohmann::json payload = nlohmann::json::object();
-        payload["command"] = "clean";
+        payload["command"] = effectiveArgs.ciMode ? "ci clean" : "clean";
+        payload["ok"] = true;
+        payload["exit_code"] = 0;
+        payload["candidate_count"] = candidates.size();
+        payload["execution_authorized"] = args.authorizeCleanup;
         payload["dry_run"] = args.dryRun;
         payload["force"] = args.force;
         payload["safe"] = args.safe;
@@ -242,8 +242,17 @@ int CleanCommand::execute(const ParsedArgs& args)
                 {"warnings", candidate.warnings}
             });
         }
-        std::cout << payload.dump(2) << '\n';
-        return 0;
+        if (!effectiveArgs.ciMode)
+        {
+            std::cout << payload.dump(2) << '\n';
+            return 0;
+        }
+        if (effectiveArgs.dryRun)
+        {
+            payload["dry_run"] = true;
+            std::cout << payload.dump(2) << '\n';
+            return 0;
+        }
     }
 
     auto selected = selectCandidates(candidates);
@@ -253,25 +262,33 @@ int CleanCommand::execute(const ParsedArgs& args)
         return 0;
     }
 
-    std::cout << "Caches selected for cleanup:\n\n";
-    for (const auto& candidate : selected)
+    if (!effectiveArgs.ciMode)
     {
-        std::cout << "  " << candidate.name << " (" << Formatter::formatBytes(candidate.bytes) << ")\n";
-        const auto warnings = ToolDetector::getInstance().getWarningsForCache(candidate.name);
-        for (const auto& warning : warnings)
-            std::cout << "    warning: " << warning << "\n";
+        std::cout << "Caches selected for cleanup:\n\n";
+        for (const auto& candidate : selected)
+        {
+            std::cout << "  " << candidate.name << " (" << Formatter::formatBytes(candidate.bytes) << ")\n";
+            const auto warnings = ToolDetector::getInstance().getWarningsForCache(candidate.name);
+            for (const auto& warning : warnings) std::cout << "    warning: " << warning << "\n";
+        }
     }
 
-    if (args.safe)
+    if (args.safe && !effectiveArgs.ciMode)
         std::cout << "\nSafe mode: only inactive, unprotected caches without active-tool warnings are eligible.\n";
 
-    if (args.staleSeconds > 0)
+    if (args.staleSeconds > 0 && !effectiveArgs.ciMode)
         std::cout << "Stale mode: only files older than " << args.staleSeconds << " seconds will be removed.\n";
 
     if (args.dryRun)
     {
         std::cout << "\nDry run: no files or directories were removed.\n";
         return 0;
+    }
+
+    if (effectiveArgs.ciMode && !args.authorizeCleanup)
+    {
+        std::cout << R"({"command":"ci clean","ok":false,"exit_code":2,"error":"destructive CI cleanup requires --authorize-cleanup"})" << '\n';
+        return 2;
     }
 
     if (!args.force)
@@ -286,6 +303,41 @@ int CleanCommand::execute(const ParsedArgs& args)
         }
     }
 
+    CleanupManifest manifest;
+    manifest.operationId = createCleanupOperationId();
+    manifest.createdAt = cleanupTimestamp();
+    manifest.status = CleanupOperationStatus::planned;
+    manifest.recoverable = false;
+    for (const auto& candidate : selected)
+    {
+        CleanupManifestEntry entry;
+        entry.cache = candidate.name;
+        entry.originalPath = candidate.location.string();
+        entry.bytes = candidate.bytes;
+        entry.files = candidate.files;
+        entry.reason = args.staleSeconds > 0 ? "stale files matched the requested age threshold" : "selected cache target";
+        entry.safetyPolicy = args.safe ? "safe: inactive, unprotected, warning-free" : "normal policy with final path validation";
+        entry.warnings = candidate.warnings;
+        entry.executionEligible = !candidate.active && candidate.warnings.empty() &&
+                                  !Filesystem::isProtectedPath(candidate.location);
+        entry.confirmationRequired = !args.force;
+        entry.status = "planned";
+        manifest.entries.push_back(std::move(entry));
+    }
+    std::string manifestError;
+    if (!saveCleanupManifest(manifest, &manifestError))
+    {
+        std::cerr << "Unable to create cleanup manifest: " << manifestError << '\n';
+        return 1;
+    }
+    manifest.status = CleanupOperationStatus::inProgress;
+    if (!saveCleanupManifest(manifest, &manifestError))
+    {
+        std::cerr << "Unable to mark cleanup in progress: " << manifestError << '\n';
+        return 1;
+    }
+    std::cout << "Cleanup operation: " << manifest.operationId << "\n";
+
     int exitCode = 0;
     uint64_t totalBytesRemoved = 0;
     uint64_t totalFilesRemoved = 0;
@@ -293,14 +345,26 @@ int CleanCommand::execute(const ParsedArgs& args)
 
     for (const auto& candidate : selected)
     {
-        if (args.verbose)
+        if (args.verbose && !effectiveArgs.ciMode)
             std::cout << "Cleaning... " << candidate.name << '\n';
+
+        if (Application::isInterrupted())
+        {
+            manifest.status = CleanupOperationStatus::partiallyCompleted;
+            manifest.error = "cleanup interrupted by user";
+            saveCleanupManifest(manifest, nullptr);
+            exitCode = 130;
+            break;
+        }
 
         CleanResult cleanResult;
         if (args.staleSeconds > 0)
-            cleanResult = cleaner.removeStaleFiles(candidate.location, args.staleSeconds, remainingTarget);
+            cleanResult = cleaner.quarantineStaleFiles(candidate.location, args.staleSeconds, remainingTarget,
+                                                       candidate.name, manifest);
         else
-            cleanResult = cleaner.removeDirectory(candidate.location);
+            cleanResult = cleaner.quarantineDirectory(candidate.location, candidate.name, manifest);
+
+        saveCleanupManifest(manifest, nullptr);
 
         totalBytesRemoved += cleanResult.bytesRemoved;
         totalFilesRemoved += cleanResult.filesRemoved;
@@ -314,25 +378,56 @@ int CleanCommand::execute(const ParsedArgs& args)
         }
 
         if (cleanResult.success)
-            std::cout << "[OK]   " << candidate.name << "\n";
+        {
+            if (!effectiveArgs.ciMode) std::cout << "[OK]   " << candidate.name << "\n";
+        }
         else
         {
-            std::cout << "[SKIP] " << candidate.name << "\n";
-            if (!cleanResult.error.empty())
+            if (!effectiveArgs.ciMode) std::cout << "[SKIP] " << candidate.name << "\n";
+            if (!cleanResult.error.empty() && !effectiveArgs.ciMode)
                 std::cout << "       " << cleanResult.error << '\n';
             if (exitCode == 0)
                 exitCode = 1;
         }
 
+        saveCleanupManifest(manifest, nullptr);
+
         if (args.targetSizeBytes > 0 && remainingTarget == 0)
             break;
     }
 
-    if (args.staleSeconds > 0)
+    if (args.staleSeconds > 0 && !effectiveArgs.ciMode)
         std::cout << "Removed " << totalFilesRemoved << " stale files (" << Formatter::formatBytes(totalBytesRemoved) << ").\n";
 
-    if (args.verbose)
+    if (args.verbose && !effectiveArgs.ciMode)
         std::cout << "Finished.\n";
+
+    if (exitCode == 0)
+    {
+        manifest.status = CleanupOperationStatus::completed;
+        manifest.recoverable = std::any_of(manifest.entries.begin(), manifest.entries.end(), [](const auto& entry) {
+            return entry.recoverable;
+        });
+    }
+    else if (manifest.status != CleanupOperationStatus::partiallyCompleted)
+    {
+        manifest.status = totalBytesRemoved > 0 ? CleanupOperationStatus::partiallyCompleted
+                                                : CleanupOperationStatus::failed;
+        manifest.recoverable = std::any_of(manifest.entries.begin(), manifest.entries.end(), [](const auto& entry) {
+            return entry.recoverable;
+        });
+    }
+    saveCleanupManifest(manifest, nullptr);
+
+    if (effectiveArgs.ciMode)
+    {
+        nlohmann::json output = {{"command", "ci clean"}, {"ok", exitCode == 0}, {"exit_code", exitCode},
+                                 {"operation_id", manifest.operationId}, {"status", cleanupOperationStatusName(manifest.status)},
+                                 {"bytes_removed", totalBytesRemoved}, {"files_removed", totalFilesRemoved},
+                                 {"recoverable", manifest.recoverable}};
+        if (!manifest.error.empty()) output["error"] = manifest.error;
+        std::cout << output.dump(2) << '\n';
+    }
 
     return exitCode;
 }

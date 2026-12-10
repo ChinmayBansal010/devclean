@@ -195,6 +195,14 @@ void printMarkdownReport(const AnalysisData& data, const CacheInsights& insights
             std::cout << "- " << recommendation.name << " - " << recommendation.reason << " (" << recommendation.action << ")\n";
         }
     }
+    std::cout << "\n## Measured growth summaries\n";
+    for (const auto& summary : insights.weeklyGrowth)
+        std::cout << "- week " << summary.period << " - " << Formatter::formatSignedBytes(summary.measuredDeltaBytes)
+                  << " (" << summary.samples << " measured samples)\n";
+    std::cout << "\n## Anomalies\n";
+    if (insights.anomalies.empty()) std::cout << "- none detected from available measurements\n";
+    for (const auto& anomaly : insights.anomalies)
+        std::cout << "- " << anomaly.name << " - " << anomaly.reason << " [" << anomaly.severity << "] " << anomaly.recommendedAction << "\n";
 }
 
 void printHtmlReport(const AnalysisData& data, const CacheInsights& insights)
@@ -279,6 +287,36 @@ void printJsonReport(const AnalysisData& data, const CacheInsights& insights)
         {"latest_growth_percent", insights.latestGrowthPercent},
         {"average_growth_bytes", insights.averageGrowthBytes}
     };
+    auto growthJson = [](const std::vector<GrowthSummary>& summaries) {
+        nlohmann::json value = nlohmann::json::array();
+        for (const auto& summary : summaries)
+            value.push_back({{"period", summary.period}, {"measured_bytes", summary.measuredBytes},
+                             {"measured_delta_bytes", summary.measuredDeltaBytes},
+                             {"measured_growth_percent", summary.measuredGrowthPercent}, {"samples", summary.samples}});
+        return value;
+    };
+    payload["growth_summaries"] = { {"daily", growthJson(insights.dailyGrowth)},
+                                     {"weekly", growthJson(insights.weeklyGrowth)},
+                                     {"monthly", growthJson(insights.monthlyGrowth)} };
+    payload["category_comparison"] = nlohmann::json::array();
+    for (const auto& [category, bytes] : insights.categoryBytes)
+        payload["category_comparison"].push_back({{"category", category}, {"measured_bytes", bytes}});
+    payload["category_growth"] = nlohmann::json::array();
+    for (const auto& [category, bytes] : insights.categoryGrowth)
+        payload["category_growth"].push_back({{"category", category}, {"measured_delta_bytes", bytes}});
+    payload["forecast"] = {
+        {"available", insights.forecast.available}, {"estimated", insights.forecast.estimated},
+        {"daily_growth_bytes", insights.forecast.dailyGrowthBytes}, {"confidence", insights.forecast.confidence},
+        {"threshold_bytes", insights.forecast.thresholdBytes}, {"estimated_days_to_threshold", insights.forecast.estimatedDaysToThreshold},
+        {"basis", insights.forecast.basis}, {"warning", insights.forecast.warning}
+    };
+    payload["anomalies"] = nlohmann::json::array();
+    for (const auto& anomaly : insights.anomalies)
+        payload["anomalies"].push_back({{"name", anomaly.name}, {"reason", anomaly.reason},
+                                         {"observed_bytes", anomaly.observedBytes}, {"baseline_bytes", anomaly.baselineBytes},
+                                         {"delta_bytes", anomaly.deltaBytes}, {"severity", anomaly.severity},
+                                         {"confidence", anomaly.confidence}, {"recommended_action", anomaly.recommendedAction},
+                                         {"measured", anomaly.measured}});
     payload["history"] = nlohmann::json::array();
     for (const auto& point : insights.history)
     {
@@ -303,7 +341,15 @@ void printJsonReport(const AnalysisData& data, const CacheInsights& insights)
             {"bytes", recommendation.bytes},
             {"growth_bytes", recommendation.growthBytes},
             {"priority", recommendation.priority},
-            {"safe", recommendation.safe}
+            {"safe", recommendation.safe},
+            {"reclaimable_bytes", recommendation.reclaimableBytes},
+            {"regeneration_count", recommendation.regenerationCount},
+            {"safety_classification", recommendation.safetyClassification},
+            {"estimated", recommendation.estimated},
+            {"policy_rule", recommendation.policyRule},
+            {"policy_selected", recommendation.policySelected},
+            {"policy_exclusion", recommendation.policyExclusion},
+            {"safety_checks", recommendation.safetyChecks}
         });
     }
     std::cout << payload.dump(2) << '\n';
@@ -319,7 +365,7 @@ int AnalyzeCommand::execute(const ParsedArgs& args)
     applyFilters(results, args);
     ScanHistory::getInstance().recordScan(results);
     auto analysis = buildAnalysis(results, args);
-    CacheInsights insights = buildCacheInsights(results, ScanHistory::getInstance().getHistory(6));
+    CacheInsights insights = buildCacheInsights(results, ScanHistory::getInstance().getHistory(6), config);
 
     if (!args.reportFormat.empty())
     {

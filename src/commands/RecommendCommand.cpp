@@ -143,7 +143,15 @@ void printJsonReport(const CacheInsights& insights)
             {"bytes", recommendation.bytes},
             {"growth_bytes", recommendation.growthBytes},
             {"priority", recommendation.priority},
-            {"safe", recommendation.safe}
+            {"safe", recommendation.safe},
+            {"reclaimable_bytes", recommendation.reclaimableBytes},
+            {"regeneration_count", recommendation.regenerationCount},
+            {"safety_classification", recommendation.safetyClassification},
+            {"estimated", recommendation.estimated},
+            {"policy_rule", recommendation.policyRule},
+            {"policy_selected", recommendation.policySelected},
+            {"policy_exclusion", recommendation.policyExclusion},
+            {"safety_checks", recommendation.safetyChecks}
         });
     }
     std::cout << payload.dump(2) << '\n';
@@ -162,7 +170,7 @@ int RecommendCommand::execute(const ParsedArgs& args)
     auto results = scanner.scan(effectiveArgs.targets, config);
     results = applyFilters(std::move(results), effectiveArgs);
     ScanHistory::getInstance().recordScan(results);
-    CacheInsights insights = buildCacheInsights(results, ScanHistory::getInstance().getHistory(6));
+    CacheInsights insights = buildCacheInsights(results, ScanHistory::getInstance().getHistory(6), config);
 
     if (args.json)
     {

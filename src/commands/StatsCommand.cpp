@@ -47,16 +47,25 @@ void applyFilters(std::vector<ScanResult>& results, const ParsedArgs& args)
     if (args.maxSizeBytes > 0)
         results.erase(std::remove_if(results.begin(), results.end(), [&](const ScanResult& result) { return !result.found || result.bytes > args.maxSizeBytes; }), results.end());
 }
+
+ScanOptions scanOptions(const ParsedArgs& args)
+{
+    ScanOptions options;
+    options.mode = args.noCache ? ScanMode::noCache : (args.incremental && !args.fullScan ? ScanMode::incremental : ScanMode::full);
+    options.workerCount = args.scanThreads;
+    return options;
+}
 }
 
 int StatsCommand::execute(const ParsedArgs& args)
 {
     AppConfig config = ConfigLoader::load();
     ScannerEngine scanner;
-    auto results = scanner.scan(args.targets, config);
+    auto results = scanner.scan(args.targets, config, scanOptions(args));
+    const auto& metrics = scanner.lastMetrics();
     applyFilters(results, args);
     ScanHistory::getInstance().recordScan(results);
-    CacheInsights insights = buildCacheInsights(results, ScanHistory::getInstance().getHistory(6));
+    CacheInsights insights = buildCacheInsights(results, ScanHistory::getInstance().getHistory(6), config);
 
     uint64_t totalBytes = 0;
     uint64_t totalFiles = 0;
@@ -102,14 +111,27 @@ int StatsCommand::execute(const ParsedArgs& args)
         payload["active_only"] = args.activeOnly;
         payload["min_size_bytes"] = args.minSizeBytes;
         payload["max_size_bytes"] = args.maxSizeBytes;
+        payload["scan_mode"] = args.noCache ? "no-cache" : (args.incremental && !args.fullScan ? "incremental" : "full");
+        payload["scan_metrics"] = {{"duration_ms", metrics.durationMilliseconds}, {"files_visited", metrics.filesVisited},
+                                    {"directories_visited", metrics.directoriesVisited}, {"bytes_inspected", metrics.bytesInspected},
+                                    {"filesystem_errors", metrics.filesystemErrors}, {"metadata_hits", metrics.metadataHits},
+                                    {"metadata_misses", metrics.metadataMisses}, {"worker_count", metrics.workerCount}};
         payload["total_bytes"] = totalBytes;
         payload["total_files"] = totalFiles;
         payload["total_directories"] = totalDirectories;
         payload["health"] = {{"score", insights.health.score}, {"label", insights.health.label}, {"factors", insights.health.factors}};
         payload["trend"] = {{"latest_growth_bytes", insights.latestGrowthBytes}, {"latest_growth_percent", insights.latestGrowthPercent}, {"average_growth_bytes", insights.averageGrowthBytes}};
+        payload["category_comparison"] = nlohmann::json::array();
+        for (const auto& [category, bytes] : insights.categoryBytes)
+            payload["category_comparison"].push_back({{"category", category}, {"measured_bytes", bytes}});
+        payload["forecast"] = {{"available", insights.forecast.available}, {"estimated", insights.forecast.estimated},
+                                {"daily_growth_bytes", insights.forecast.dailyGrowthBytes}, {"confidence", insights.forecast.confidence},
+                                {"threshold_bytes", insights.forecast.thresholdBytes}, {"estimated_days_to_threshold", insights.forecast.estimatedDaysToThreshold},
+                                {"basis", insights.forecast.basis}, {"warning", insights.forecast.warning}};
+        payload["anomaly_count"] = insights.anomalies.size();
         payload["recommendations"] = nlohmann::json::array();
         for (const auto& recommendation : insights.recommendations)
-            payload["recommendations"].push_back({{"name", recommendation.name}, {"reason", recommendation.reason}, {"action", recommendation.action}, {"bytes", recommendation.bytes}, {"growth_bytes", recommendation.growthBytes}, {"priority", recommendation.priority}, {"safe", recommendation.safe}});
+            payload["recommendations"].push_back({{"name", recommendation.name}, {"reason", recommendation.reason}, {"action", recommendation.action}, {"bytes", recommendation.bytes}, {"growth_bytes", recommendation.growthBytes}, {"priority", recommendation.priority}, {"safe", recommendation.safe}, {"safety_classification", recommendation.safetyClassification}, {"regeneration_count", recommendation.regenerationCount}, {"policy_rule", recommendation.policyRule}, {"policy_selected", recommendation.policySelected}, {"policy_exclusion", recommendation.policyExclusion}, {"safety_checks", recommendation.safetyChecks}});
         payload["largest_caches"] = nlohmann::json::array();
         for (std::size_t i = 0; i < std::min<std::size_t>(largestCaches.size(), 5); ++i)
             payload["largest_caches"].push_back({{"name", largestCaches[i].first}, {"bytes", largestCaches[i].second}});
@@ -138,6 +160,9 @@ int StatsCommand::execute(const ParsedArgs& args)
     std::cout << "Total size: " << Formatter::formatBytes(totalBytes) << '\n';
     std::cout << "Total files: " << totalFiles << '\n';
     std::cout << "Total directories: " << totalDirectories << '\n';
+    std::cout << "Scan duration: " << metrics.durationMilliseconds << " ms\n";
+    std::cout << "Scan workers: " << metrics.workerCount << "\n";
+    std::cout << "Incremental metadata hits: " << metrics.metadataHits << "\n";
     std::cout << "Health score: " << insights.health.score << "/100 (" << insights.health.label << ")\n";
     std::cout << "Latest growth: " << Formatter::formatSignedBytes(insights.latestGrowthBytes) << " (" << (insights.latestGrowthPercent >= 0.0 ? "+" : "") << insights.latestGrowthPercent << "%)\n";
     std::cout << "Average growth: " << Formatter::formatSignedBytes(insights.averageGrowthBytes) << " per snapshot\n";

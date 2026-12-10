@@ -736,7 +736,7 @@ DashboardState scanDashboard(ScannerEngine& scanner,
     state.results = scanner.scan(args.targets, config);
     state.results = applyFilters(std::move(state.results), args);
     ScanHistory::getInstance().recordScan(state.results);
-    state.insights = buildCacheInsights(state.results, ScanHistory::getInstance().getHistory(6));
+    state.insights = buildCacheInsights(state.results, ScanHistory::getInstance().getHistory(6), config);
     return state;
 }
 

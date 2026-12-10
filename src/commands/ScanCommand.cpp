@@ -134,6 +134,14 @@ void printSummary(const std::vector<ScanResult>& results)
     std::cout << "Largest category: " << (largestCategory.empty() ? "none" : largestCategory) << '\n';
 }
 
+ScanOptions scanOptions(const ParsedArgs& args)
+{
+    ScanOptions options;
+    options.mode = args.noCache ? ScanMode::noCache : (args.incremental && !args.fullScan ? ScanMode::incremental : ScanMode::full);
+    options.workerCount = args.scanThreads;
+    return options;
+}
+
 } // namespace
 
 int ScanCommand::execute(const ParsedArgs& args)
@@ -147,7 +155,8 @@ int ScanCommand::execute(const ParsedArgs& args)
     ScannerEngine engine;
     if (args.verbose)
         std::cout << "Scanning...\n";
-    auto results = engine.scan(effectiveArgs.targets, config);
+    auto results = engine.scan(effectiveArgs.targets, config, scanOptions(effectiveArgs));
+    const auto& metrics = engine.lastMetrics();
     ScanHistory::getInstance().recordScan(results);
     auto filtered = applyFiltersAndSort(results, effectiveArgs);
 
@@ -163,6 +172,16 @@ int ScanCommand::execute(const ParsedArgs& args)
         payload["active_only"] = args.activeOnly;
         payload["min_size_bytes"] = args.minSizeBytes;
         payload["max_size_bytes"] = args.maxSizeBytes;
+        payload["scan_mode"] = args.noCache ? "no-cache" : (args.incremental && !args.fullScan ? "incremental" : "full");
+        payload["metrics"] = {
+            {"duration_ms", metrics.durationMilliseconds}, {"files_visited", metrics.filesVisited},
+            {"directories_visited", metrics.directoriesVisited}, {"bytes_inspected", metrics.bytesInspected},
+            {"filesystem_errors", metrics.filesystemErrors}, {"metadata_hits", metrics.metadataHits},
+            {"metadata_misses", metrics.metadataMisses}, {"added_entries", metrics.addedEntries},
+            {"modified_entries", metrics.modifiedEntries}, {"deleted_entries", metrics.deletedEntries},
+            {"renamed_entries", metrics.renamedEntries}, {"worker_count", metrics.workerCount},
+            {"slowest_caches", metrics.slowestCaches}, {"category_milliseconds", metrics.categoryMilliseconds}
+        };
 
         nlohmann::json caches = nlohmann::json::array();
         for (const auto& result : filtered)
@@ -213,6 +232,10 @@ int ScanCommand::execute(const ParsedArgs& args)
     std::cout << "----------------------------------------\n";
     std::cout << "Total: " << Formatter::formatBytes(total) << '\n';
     printSummary(filtered);
+    std::cout << "Scan mode: " << (args.noCache ? "no-cache" : (args.incremental && !args.fullScan ? "incremental" : "full"))
+              << ", duration: " << metrics.durationMilliseconds << " ms"
+              << ", workers: " << metrics.workerCount
+              << ", metadata hits: " << metrics.metadataHits << '\n';
 
     if (args.verbose)
         std::cout << "Finished.\n";

@@ -34,6 +34,8 @@ It supports registry-driven cache discovery, plugin/config extensions, scan hist
 | JSON output | Integrate commands into scripts and automation |
 | Plugins | Extend the cache catalog without hard-coding every tool |
 | History | Persist scan information for trend analysis |
+| Cleanup recovery | Atomic manifests, quarantine-backed cleanup, and restore operations |
+| Incremental scanning | Profiled bounded parallel scans with conservative metadata reuse |
 | Cross-platform | Linux, macOS, and Windows path handling and packaging |
 
 ## Commands
@@ -46,6 +48,8 @@ devclean dashboard  Open the interactive terminal dashboard
 devclean clean      Remove selected cache data
 devclean doctor     Diagnose the developer environment
 devclean stats      Show cache statistics
+devclean history    Show cleanup operation history
+devclean restore    Restore a cleanup operation
 devclean version    Show the installed version
 ```
 
@@ -78,6 +82,8 @@ Then apply safety constraints explicitly:
 ```bash
 devclean clean --safe --target 10GB
 devclean clean --safe --stale 30d
+devclean history --details
+devclean restore <operation-id>
 ```
 
 ## Usage
@@ -88,6 +94,8 @@ devclean clean --safe --stale 30d
 devclean scan
 devclean scan --category python
 devclean scan --json
+devclean scan --incremental
+devclean duplicates --report json
 devclean scan --active-only
 ```
 
@@ -117,6 +125,11 @@ devclean clean --safe --stale 30d
 
 `--target` limits the cleanup budget. `--stale` applies file-age based cleanup. `--safe` excludes active, warned, and protected locations.
 
+Normal cleanup writes an auditable manifest and moves selected roots/files into an
+operation-specific quarantine. The printed operation ID can be inspected with
+`history` and restored with `restore`. Restore detects conflicts and never overwrites
+existing data unless `--force` is supplied. `--dry-run` never changes cache contents.
+
 Supported duration units are `s`, `m`, `h`, `d`, and `w`.
 
 ### Diagnostics
@@ -125,6 +138,7 @@ Supported duration units are `s`, `m`, `h`, `d`, and `w`.
 devclean doctor
 devclean doctor --json
 devclean stats --json
+devclean stats --incremental
 ```
 
 JSON output is intended for automation, scripting, CI diagnostics, and other tooling.
@@ -182,6 +196,16 @@ Useful fields include:
 - `defaultSort`
 - `defaultCategory`
 - `customCaches`
+- `activeProfile` and `profileOverrides`
+- `policy.global`, `policy.categoryRetentionSeconds`, and `policy.tools`
+
+Plugins live in `~/.config/devclean/plugins` (Linux/macOS) or `%APPDATA%/devclean/plugins` (Windows). Legacy single-cache JSON plugins remain compatible. Version 2 plugins use [`docs/plugin-schema.json`](docs/plugin-schema.json), are validated before registration, and can be managed with `devclean plugin ...`. Plugin version and integrity pins are stored in `pluginVersionPins` and `pluginIntegrityPins`; installation and updates should be explicit user actions.
+
+Built-in profiles are `cpp`, `python`, `rust`, `android`, `java`, `javascript`, `ml-ai`, and `general`. Use `devclean profile show <name>` to inspect conservative defaults before applying one. Configuration schema 3 and older files are migrated to schema 4 when loaded; invalid policy safety levels are normalized to `normal` and unknown profiles are ignored safely.
+
+For automation, use the non-interactive `devclean ci` commands and `devclean watch`; see [`docs/ci.md`](docs/ci.md) and [`docs/scheduling.md`](docs/scheduling.md). Scheduled jobs are never installed automatically.
+
+An optional Qt 6 desktop dashboard is available with `-DDEVCLEAN_BUILD_GUI=ON`; see [`docs/gui.md`](docs/gui.md). The CLI remains independent, and opening the dashboard never performs cleanup.
 
 ## Build with vcpkg
 

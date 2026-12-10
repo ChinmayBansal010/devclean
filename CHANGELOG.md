@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased] — DevClean 2.0 candidate
+
+The Phase 1–8 implementation is present in the working tree, but this candidate
+is not a production release. The release audit must pass the cross-platform,
+sanitizer, incremental-performance, packaging, and safety gates before a 2.0
+version is assigned or tagged.
+
 ## [1.2.0] - 2026-08-17
 
 ### 🚀 New Capabilities

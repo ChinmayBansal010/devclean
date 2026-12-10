@@ -1,5 +1,5 @@
 Name:           devclean
-Version:        1.0.1
+Version:        1.2.0
 Release:        1%{?dist}
 Summary:        Developer cache inspection and cleanup utility
 License:        MIT
@@ -14,5 +14,5 @@ and provides guarded cleanup workflows.
 %{_mandir}/man1/devclean.1*
 
 %changelog
-* Sun Aug 16 2026 Chinmay Bansal <chinmay8521@gmail.com> - 1.0.1-1
-- Initial package metadata
+* Fri Dec 11 2026 DevClean contributors <devclean@example.com> - 1.2.0-1
+- Phase 7 cross-platform release packaging

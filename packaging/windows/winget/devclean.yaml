@@ -1,5 +1,5 @@
 PackageIdentifier: devclean
-PackageVersion: 1.0.1
+PackageVersion: 1.2.0
 InstallerType: portable
 Installers:
   - Architecture: x64

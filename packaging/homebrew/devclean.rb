@@ -1,8 +1,7 @@
 class Devclean < Formula
   desc "Developer cache cleaner"
   homepage "https://github.com/ChinmayBansal010/devclean"
-  url "https://github.com/ChinmayBansal010/devclean/archive/refs/tags/v1.0.1.tar.gz"
-  sha256 "REPLACE_WITH_RELEASE_TARBALL_SHA256"
+  url "https://github.com/ChinmayBansal010/devclean/archive/refs/tags/v1.2.0.tar.gz"
   license "MIT"
 
   depends_on "cmake" => :build
@@ -15,6 +14,6 @@ class Devclean < Formula
   end
 
   test do
-    assert_match "devclean v1.0.1", shell_output("#{bin}/devclean version")
+    assert_match "devclean v1.2.0", shell_output("#{bin}/devclean version")
   end
 end

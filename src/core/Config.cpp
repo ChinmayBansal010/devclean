@@ -1,4 +1,5 @@
 #include "core/Config.hpp"
+#include "core/DeveloperProfiles.hpp"
 #include "platform/Filesystem.hpp"
 
 #include <algorithm>
@@ -41,6 +42,58 @@ std::vector<std::filesystem::path> readPathArray(const json& source, const std::
             values.emplace_back(item.get<std::string>());
     }
     return values;
+}
+
+uint64_t readUnsigned(const json& source, const char* key)
+{
+    if (!source.contains(key)) return 0;
+    const auto& value = source[key];
+    if (value.is_number_unsigned()) return value.get<uint64_t>();
+    if (value.is_number_integer() && value.get<int64_t>() >= 0) return static_cast<uint64_t>(value.get<int64_t>());
+    return 0;
+}
+
+PolicySettings readPolicySettings(const json& source)
+{
+    PolicySettings settings;
+    if (!source.is_object()) return settings;
+    settings.includes = readStringArray(source, "includes");
+    settings.excludes = readStringArray(source, "excludes");
+    settings.retentionSeconds = readUnsigned(source, "retentionSeconds");
+    settings.minimumAgeSeconds = readUnsigned(source, "minimumAgeSeconds");
+    settings.maxCleanupBytes = readUnsigned(source, "maxCleanupBytes");
+    if (source.contains("safetyLevel") && source["safetyLevel"].is_string())
+        settings.safetyLevel = source["safetyLevel"].get<std::string>();
+    return settings;
+}
+
+void writePolicySettings(json& target, const PolicySettings& settings)
+{
+    target["includes"] = settings.includes;
+    target["excludes"] = settings.excludes;
+    target["retentionSeconds"] = settings.retentionSeconds;
+    target["minimumAgeSeconds"] = settings.minimumAgeSeconds;
+    target["maxCleanupBytes"] = settings.maxCleanupBytes;
+    target["safetyLevel"] = settings.safetyLevel;
+}
+
+void deduplicate(std::vector<std::string>& values)
+{
+    std::vector<std::string> unique;
+    for (const auto& value : values)
+        if (!value.empty() && std::find(unique.begin(), unique.end(), value) == unique.end()) unique.push_back(value);
+    values = std::move(unique);
+}
+
+void normalizePolicy(PolicySettings& settings)
+{
+    deduplicate(settings.includes);
+    deduplicate(settings.excludes);
+    std::transform(settings.safetyLevel.begin(), settings.safetyLevel.end(), settings.safetyLevel.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (settings.safetyLevel != "safe" && settings.safetyLevel != "review" &&
+        settings.safetyLevel != "aggressive" && settings.safetyLevel != "normal")
+        settings.safetyLevel = "normal";
 }
 
 std::filesystem::path normalizePath(const std::filesystem::path& path)
@@ -101,7 +154,7 @@ void migrateLegacyConfig(json& root)
         root["defaultCategory"] = root["default_category"];
 
     if (!root.contains("schemaVersion"))
-        root["schemaVersion"] = 3;
+        root["schemaVersion"] = 4;
 
     if (!root.contains("version"))
         root["version"] = "1.0.0";
@@ -129,7 +182,17 @@ bool validateConfig(AppConfig& config)
         config.version = "1.0.0";
 
     if (config.schemaVersion <= 0)
-        config.schemaVersion = 3;
+        config.schemaVersion = 4;
+
+    if (!config.activeProfile.empty() && findDeveloperProfile(config.activeProfile) == nullptr)
+        config.activeProfile.clear();
+    normalizePolicy(config.policy.global);
+    for (auto& [name, settings] : config.profileOverrides) normalizePolicy(settings);
+    for (auto& [name, policy] : config.policy.tools) normalizePolicy(policy.settings);
+    for (auto it = config.policy.categoryRetentionSeconds.begin(); it != config.policy.categoryRetentionSeconds.end();) {
+        if (it->first.empty()) it = config.policy.categoryRetentionSeconds.erase(it);
+        else ++it;
+    }
 
     config.customCaches.erase(std::remove_if(config.customCaches.begin(), config.customCaches.end(), [](const CacheDefinition& cache) {
         return !isSafeCustomCache(cache);
@@ -177,7 +240,7 @@ AppConfig ConfigLoader::load()
         const std::string originalVersion = j.value("version", "");
         const int originalSchemaVersion = j.value("schemaVersion", 0);
         migrateLegacyConfig(j);
-        migrated = originalVersion != j.value("version", "") || originalSchemaVersion < 3;
+        migrated = originalVersion != j.value("version", "") || originalSchemaVersion < 4;
 
         if (j.contains("disabledCaches") && j["disabledCaches"].is_array()) {
             for (const auto& cache : j["disabledCaches"]) {
@@ -197,6 +260,32 @@ AppConfig ConfigLoader::load()
         config.defaultSort = j.value("defaultSort", j.value("default_sort", "name"));
         config.defaultCategory = j.value("defaultCategory", j.value("default_category", ""));
         config.version = j.value("version", "1.0.0");
+        config.disabledPlugins = readStringArray(j, "disabledPlugins");
+        if (j.contains("pluginVersionPins") && j["pluginVersionPins"].is_object())
+            for (const auto& [id, value] : j["pluginVersionPins"].items()) if (value.is_string()) config.pluginVersionPins[id] = value.get<std::string>();
+        if (j.contains("pluginIntegrityPins") && j["pluginIntegrityPins"].is_object())
+            for (const auto& [id, value] : j["pluginIntegrityPins"].items()) if (value.is_string()) config.pluginIntegrityPins[id] = value.get<std::string>();
+        if (j.contains("activeProfile") && j["activeProfile"].is_string())
+            config.activeProfile = j["activeProfile"].get<std::string>();
+
+        if (j.contains("profileOverrides") && j["profileOverrides"].is_object())
+            for (const auto& [name, value] : j["profileOverrides"].items())
+                config.profileOverrides[name] = readPolicySettings(value);
+
+        if (j.contains("policy") && j["policy"].is_object()) {
+            const auto& policy = j["policy"];
+            if (policy.contains("global")) config.policy.global = readPolicySettings(policy["global"]);
+            const auto& retention = policy.contains("categoryRetentionSeconds") ? policy["categoryRetentionSeconds"] : json::object();
+            if (retention.is_object())
+                for (const auto& [name, value] : retention.items())
+                    if (value.is_number_unsigned() || (value.is_number_integer() && value.get<int64_t>() >= 0))
+                        config.policy.categoryRetentionSeconds[name] = value.get<uint64_t>();
+            if (policy.contains("tools") && policy["tools"].is_object())
+                for (const auto& [name, value] : policy["tools"].items()) {
+                    const auto& settings = value.contains("settings") ? value["settings"] : value;
+                    config.policy.tools[name].settings = readPolicySettings(settings);
+                }
+        }
 
         if (j.contains("customCaches") && j["customCaches"].is_array()) {
             for (const auto& customJson : j["customCaches"]) {
@@ -241,7 +330,7 @@ AppConfig ConfigLoader::load()
             }
         }
 
-        config.schemaVersion = std::max(3, j.value("schemaVersion", 3));
+        config.schemaVersion = std::max(4, j.value("schemaVersion", 4));
 
         validateConfig(config);
     } catch (const std::exception& e) {
@@ -266,13 +355,25 @@ void ConfigLoader::save(const AppConfig& config)
         std::filesystem::create_directories(configPath.parent_path());
 
         json j;
-        j["schemaVersion"] = config.schemaVersion;
+        j["schemaVersion"] = std::max(4, config.schemaVersion);
         j["disabledCaches"] = config.disabledCaches;
         j["ignoredCaches"] = config.ignoredCaches;
         j["defaultColor"] = config.defaultColor;
         j["defaultSort"] = config.defaultSort;
         j["defaultCategory"] = config.defaultCategory;
         j["version"] = config.version;
+        j["disabledPlugins"] = config.disabledPlugins;
+        j["pluginVersionPins"] = config.pluginVersionPins;
+        j["pluginIntegrityPins"] = config.pluginIntegrityPins;
+        j["activeProfile"] = config.activeProfile;
+        json overrides = json::object();
+        for (const auto& [name, settings] : config.profileOverrides) writePolicySettings(overrides[name], settings);
+        j["profileOverrides"] = overrides;
+        writePolicySettings(j["policy"]["global"], config.policy.global);
+        j["policy"]["categoryRetentionSeconds"] = config.policy.categoryRetentionSeconds;
+        json tools = json::object();
+        for (const auto& [name, policy] : config.policy.tools) writePolicySettings(tools[name]["settings"], policy.settings);
+        j["policy"]["tools"] = tools;
 
         json customCaches = json::array();
         for (const auto& cache : config.customCaches) {

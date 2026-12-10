@@ -25,6 +25,10 @@ jobs:
           - os: ubuntu-latest
             c_compiler: gcc-13
             cxx_compiler: g++-13
+          - os: ubuntu-latest
+            build_type: Release
+            c_compiler: clang
+            cxx_compiler: clang++
           - os: macos-latest
             c_compiler: clang
             cxx_compiler: clang++
@@ -55,7 +59,7 @@ jobs:
       if: runner.os == 'Linux'
       run: |
         sudo apt-get update -qq
-        sudo apt-get install -y -qq g++-13 cmake ninja-build
+        sudo apt-get install -y -qq g++-13 clang cmake ninja-build
 
     - name: Install dependencies (macOS)
       if: runner.os == 'macOS'
@@ -262,17 +266,10 @@ jobs:
     - name: Build
       run: cmake --build build --parallel 2
 
-    - name: Package
-      working-directory: build
-      run: cpack -B cpack-output
-
-    - name: Stage artifacts
+    - name: Package, checksum, manifest, and SBOM
       shell: bash
       run: |
-        mkdir -p release-artifacts/${{ matrix.os }}
-        find build/cpack-output -type f \
-          \( -name "*.zip" -o -name "*.tar.gz" -o -name "*.deb" -o -name "*.rpm" -o -name "*.exe" -o -name "*.msi" -o -name "*.pkg" \) \
-          -exec cp {} release-artifacts/${{ matrix.os }}/ \; 2>/dev/null || true
+        bash scripts/release-artifacts.sh build "release-artifacts/${{ matrix.os }}"
 
     - uses: actions/upload-artifact@v7
       with:
@@ -306,6 +303,20 @@ jobs:
           done
         } > release-manifest.txt
 
+    - name: Verify and aggregate release checksums
+      shell: bash
+      run: |
+        find release-artifacts -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.tar.gz' -o -name '*.tgz' -o -name '*.zip' \) -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+        python3 - <<'PY'
+        import hashlib, json, pathlib
+        root = pathlib.Path('release-artifacts')
+        artifacts = []
+        for path in sorted(root.rglob('*')):
+            if path.is_file() and path.suffix in {'.deb', '.rpm', '.gz', '.tgz', '.zip'}:
+                artifacts.append({'name': str(path), 'size': path.stat().st_size, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
+        pathlib.Path('release-manifest.json').write_text(json.dumps({'schemaVersion': 1, 'artifacts': artifacts}, indent=2) + '\n')
+        PY
+
     - name: Create GitHub Release
       uses: softprops/action-gh-release@v3
       with:
@@ -313,4 +324,6 @@ jobs:
         files: |
           release-artifacts/*
           release-manifest.txt
+          release-manifest.json
+          SHA256SUMS
         fail_on_unmatched_files: false

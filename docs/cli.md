@@ -33,6 +33,12 @@ devclean scan --min-size 250MB --max-size 2GB
 devclean scan --sort size --reverse
 devclean scan --exclude npm --exclude yarn
 devclean scan --json
+devclean scan --full
+devclean scan --incremental
+devclean scan --no-cache
+devclean duplicates
+devclean duplicates --category cpp
+devclean duplicates --report json --hash full
 ```
 
 `scan` resolves configured cache locations, reports discovered size and file counts, records a scan snapshot, and applies category, activity, size, exclusion, and sort filters to the displayed results.
@@ -78,9 +84,17 @@ The dashboard also supports `j`/`k` or the arrow keys to move between recommenda
 devclean stats
 devclean stats --active-only --min-size 1GB --max-size 4GB
 devclean stats --json
+devclean stats --incremental
+devclean history
+devclean history --details
+devclean restore <operation-id>
 ```
 
 `stats` summarizes total disk usage, files, directories, largest caches, category totals, health score, and growth trend for the selected cache set.
+
+`duplicates` is read-only. It groups files by size before applying the selected streaming
+hash strategy (`auto`, `quick`, `full`, or `none`) and excludes hard-linked content from
+reclaimable-byte estimates. It never deletes candidates.
 
 ## Cleanup
 
@@ -93,6 +107,12 @@ devclean clean --force --active-only --exclude npm
 
 Use `--dry-run` before destructive cleanup. `--force` bypasses interactive confirmation where the command permits it. Protected locations remain blocked by the safety layer.
 
+Normal cleanup records an operation manifest and quarantines selected data before it is
+considered recoverable. The command prints the operation ID. Use `devclean history
+--details` to inspect targets and errors, then `devclean restore <operation-id>` to
+restore an operation. Restore refuses to overwrite an existing original path; `--force`
+explicitly permits the conflict to be moved into a separate conflict area first.
+
 ## Common options
 
 | Option | Purpose |
@@ -104,12 +124,41 @@ Use `--dry-run` before destructive cleanup. `--force` bypasses interactive confi
 | `--max-size <size>` | Include only found caches at or below a size threshold |
 | `--sort <name>` | Sort output by name, size, or modification time |
 | `--reverse` | Reverse the selected sort order |
+| `--full` | Force a complete scan and ignore incremental metadata |
+| `--incremental` | Validate and reuse eligible persisted scan metadata |
+| `--no-cache` | Disable scan metadata reuse and persistence |
+| `--threads <n>` | Set the bounded scan worker count, capped at eight |
 | `--json` | Emit machine-readable JSON |
 | `--verbose` | Show additional operation progress |
 | `--dry-run` | Preview cleanup without deleting data |
 | `--force` | Skip interactive cleanup confirmation |
+| `--details` | Include per-target cleanup manifest details in `history` output |
 | `--help`, `-h` | Show command help |
 | `--version`, `-V` | Print the current version |
+
+Profile management:
+
+```text
+devclean profile list
+devclean profile show cpp
+devclean profile apply python
+devclean profile reset
+```
+
+Applying or resetting a profile only updates configuration; it never deletes files. Profiles provide conservative include, retention, minimum-age and safety defaults. Global policy rules, profile overrides, category retention, per-tool rules and cleanup budgets are evaluated deterministically and reported with recommendations.
+
+CI and watch commands:
+
+```text
+devclean ci scan
+devclean ci analyze
+devclean ci report --format json
+devclean ci clean --dry-run
+devclean watch --interval 5m --threshold 10GB
+```
+
+CI commands are non-interactive and JSON-producing. Destructive CI cleanup
+requires `--authorize-cleanup`; `--force` alone is not sufficient.
 
 ## Configuration
 

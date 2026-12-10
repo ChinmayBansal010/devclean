@@ -10,6 +10,9 @@ Prefer JSON output when a downstream tool consumes the result:
 devclean scan --json
 devclean stats --json
 devclean analyze --report json
+devclean ci scan
+devclean ci analyze
+devclean ci report --format json
 ```
 
 ## Safe cleanup automation
@@ -25,6 +28,11 @@ For unattended cleanup, use an explicit target and exclusions rather than relyin
 ```bash
 devclean clean --force python --exclude poetry
 ```
+
+In CI, cleanup is authorization-gated: use `devclean ci clean --dry-run` for a
+preview, or add `--authorize-cleanup` only in a separately reviewed job.
+
+For scheduled monitoring, see [`ci.md`](ci.md) and [`scheduling.md`](scheduling.md).
 
 ## CI integration
 

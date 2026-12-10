@@ -116,5 +116,23 @@ int main()
         assert(args.targets.size() == 2);
     }
 
+    {
+        char* argv[] = {
+            const_cast<char*>("devclean"), const_cast<char*>("scan"),
+            const_cast<char*>("--incremental"), const_cast<char*>("--threads=3")
+        };
+        const ParsedArgs args = ArgumentParser::parse(4, argv);
+        assert(args.command == "scan");
+        assert(args.incremental);
+        assert(args.scanThreads == 3);
+    }
+
+    {
+        char* argv[] = {const_cast<char*>("devclean"), const_cast<char*>("duplicates"), const_cast<char*>("--hash"), const_cast<char*>("full")};
+        const ParsedArgs args = ArgumentParser::parse(4, argv);
+        assert(args.command == "duplicates");
+        assert(args.hashStrategy == "full");
+    }
+
     return 0;
 }

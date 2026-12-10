@@ -38,6 +38,10 @@ int main()
     config.ignoredCaches = {"npm"};
     config.defaultSort = "size";
     config.defaultCategory = "build";
+    config.activeProfile = "python";
+    config.policy.global.safetyLevel = "safe";
+    config.policy.categoryRetentionSeconds["build"] = 3600;
+    config.policy.tools["cargo"].settings.maxCleanupBytes = 4096;
 
     CacheDefinition custom;
     custom.name = "test-cache";
@@ -57,6 +61,11 @@ int main()
     assert(std::find(loaded.ignoredCaches.begin(), loaded.ignoredCaches.end(), "npm") != loaded.ignoredCaches.end());
     assert(loaded.defaultSort == "size");
     assert(loaded.defaultCategory == "build");
+    assert(loaded.schemaVersion >= 4);
+    assert(loaded.activeProfile == "python");
+    assert(loaded.policy.global.safetyLevel == "safe");
+    assert(loaded.policy.categoryRetentionSeconds.at("build") == 3600);
+    assert(loaded.policy.tools.at("cargo").settings.maxCleanupBytes == 4096);
     assert(loaded.customCaches.size() == 1);
     assert(loaded.customCaches[0].name == "test-cache");
     assert(loaded.customCaches[0].aliases[0] == "test");

@@ -21,7 +21,7 @@ _devclean() {
             ;;
     esac
 
-    COMPREPLY=( $(compgen -W "scan analyze clean stats version --help -h --version -V --json --verbose --dry-run --force --active-only --category --exclude --sort --reverse --min-size --max-size --report" -- "$cur") )
+    COMPREPLY=( $(compgen -W "scan analyze clean stats duplicates profile plugin ci watch history restore version --help -h --version -V --json --verbose --dry-run --force --authorize-cleanup --active-only --category --exclude --sort --reverse --min-size --max-size --report --format --hash --interval --threshold --growth-threshold --once" -- "$cur") )
 }
 
 complete -F _devclean devclean

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include "core/ScanHistory.hpp"
 #include <string>
 #include <vector>
 
@@ -16,6 +17,11 @@ struct StorageBudget
     bool canMeetLimit = true;
     double utilization = 0.0;
     double projectedUtilization = 0.0;
+    double measuredDailyGrowthBytes = 0.0;
+    double forecastConfidence = 0.0;
+    double estimatedDaysToLimit = 0.0;
+    bool forecastAvailable = false;
+    std::string forecastWarning;
 };
 
 struct StorageBudgetItem
@@ -29,6 +35,15 @@ struct StorageBudgetItem
 StorageBudget calculateStorageBudget(uint64_t limitBytes,
                                      uint64_t currentBytes,
                                      uint64_t reclaimableBytes);
+
+StorageBudget calculateStorageBudget(uint64_t limitBytes,
+                                     uint64_t currentBytes,
+                                     uint64_t reclaimableBytes,
+                                     const std::vector<ScanSnapshot>& history);
+
+// Estimates pressure from measured history; it never mutates the filesystem.
+StorageBudget estimateStorageTrend(StorageBudget budget,
+                                   const std::vector<ScanSnapshot>& history);
 
 std::vector<StorageBudgetItem> rankBudgetCandidates(std::vector<StorageBudgetItem> items);
 

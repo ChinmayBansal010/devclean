@@ -1,6 +1,7 @@
 #include "core/StorageBudget.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 
@@ -33,6 +34,43 @@ StorageBudget calculateStorageBudget(uint64_t limitBytes,
     budget.utilization = static_cast<double>(currentBytes) / static_cast<double>(limitBytes);
     budget.projectedUtilization = static_cast<double>(budget.projectedBytes) / static_cast<double>(limitBytes);
     return budget;
+}
+
+StorageBudget estimateStorageTrend(StorageBudget budget, const std::vector<ScanSnapshot>& history)
+{
+    if (history.size() < 2)
+    {
+        budget.forecastWarning = "at least two historical scans are required";
+        return budget;
+    }
+    const auto elapsed = history.front().timestamp - history.back().timestamp;
+    const double days = std::chrono::duration<double, std::ratio<86400>>(elapsed).count();
+    const int64_t delta = static_cast<int64_t>(history.front().totalBytes) - static_cast<int64_t>(history.back().totalBytes);
+    if (days <= 0.0 || delta <= 0)
+    {
+        budget.forecastWarning = "no reliable positive daily growth was measured";
+        return budget;
+    }
+    budget.measuredDailyGrowthBytes = static_cast<double>(delta) / days;
+    budget.forecastConfidence = history.size() >= 5 ? 0.75 : 0.55;
+    if (budget.limitBytes > budget.currentBytes)
+    {
+        budget.estimatedDaysToLimit = static_cast<double>(budget.limitBytes - budget.currentBytes) / budget.measuredDailyGrowthBytes;
+        budget.forecastAvailable = true;
+    }
+    else
+    {
+        budget.forecastWarning = "the configured limit has already been reached or is unlimited";
+    }
+    return budget;
+}
+
+StorageBudget calculateStorageBudget(uint64_t limitBytes,
+                                     uint64_t currentBytes,
+                                     uint64_t reclaimableBytes,
+                                     const std::vector<ScanSnapshot>& history)
+{
+    return estimateStorageTrend(calculateStorageBudget(limitBytes, currentBytes, reclaimableBytes), history);
 }
 
 std::vector<StorageBudgetItem> rankBudgetCandidates(std::vector<StorageBudgetItem> items)
